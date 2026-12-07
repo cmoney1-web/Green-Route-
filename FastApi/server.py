@@ -135,9 +135,11 @@ def get_bicycle_route(origin, destination):
 
         return response.json()
     
+def calorie_calculator(weight,duration):
+    return (3.8*3.5*weight*duration)/200
 
-
-
+def cycle_calculator(weight,duration):
+    return (4.3*3.5*weight*duration)/200
 @app.get("/api/health/status")
 def health():
     return {"success": True, "status": "ok"}
@@ -149,6 +151,18 @@ def journey(body: dict):
     # FastAPI checks that the request body is a dictionary.
     # Start a new error list for every request.
     errors = []
+    
+    weight=body.get("weight")
+    
+    weight = body.get("weight")
+    
+    #error handling for the weight
+    if walk_requested or cycle_requeted:
+        if type(weight) not in (int, float):
+            errors.append("weight must be a number.")
+        elif not math.isfinite(weight) or weight <= 0:
+            errors.append("weight must be a number greater than zero.")
+    
 
     # Check the origin and destination coordinates.
     for field in ["origin", "destination"]:
@@ -194,7 +208,7 @@ def journey(body: dict):
     cycle_requeted = False
     bus_requested = False
     
-    #TODO: Finish adding cycling and bus too
+    #TODO: add to the bus routes
     
 
     if isinstance(allowed_modes, list):
@@ -310,13 +324,23 @@ def journey(body: dict):
                         "message": "The routing response contains an invalid distance or time."
                     },
                 )
+                
+        # this code snippet adds the calorie calcualtion for the user when he choses the wal or mah
+   
 
         distance_km = distance_metres / 1000
         duration_minutes = (duration_seconds / 60)
+        
+        potential_calories=round(calorie_calculator(weight,duration_minutes))
+
+        
+        
+        
         route_dictionary = {
             "id": "geoapify-walk",
             "name": "Walking Route",
             "mode": "walk",
+            "calories": potential_calories,
             "distanceKm": distance_km,
             "durationMinutes": duration_minutes,
             # "geometry": geometry,
@@ -395,13 +419,15 @@ def journey(body: dict):
                             "message": "The routing response contains an invalid distance or time."
                         },
                     )
-    
             distance_km = (distance_metres / 1000)
             duration_minutes = (duration_seconds / 60)
+            
+            potential_calories=round(cycle_calculator(weight,duration_minutes))
             route_dictionary = {
                 "id": "geoapify-bicycle",
                 "name": "bicycle",
                 "mode": "bicycle",
+                "calories": potential_calories,
                 "distanceKm": distance_km,
                 "durationMinutes": duration_minutes,
                 # "geometry": geometry,
@@ -601,7 +627,6 @@ def journey(body: dict):
                 route["durationMinutes"] - car_route["durationMinutes"]
             )
 
-            # Fill the existing summary fields for the modes that were returned.
             if route["mode"] == "bicycle":
                 response["estimatedemissionsSavedKgCO2ebycycling"] = route["emissionsSavedKgCO2e"]
                 response["additionalcycle-car"] = round(route["additionalMinutes"])
