@@ -4,6 +4,8 @@ import os
 import httpx
 from pathlib import Path
 from dotenv import load_dotenv
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -54,6 +56,8 @@ def calculatebus(route):
 
 
 
+
+
 #  #test cases for both car and bus mi amor
 # test_car_route = {"distanceKm": 11}
 # test_vehicle = {"type": "petrol", "occupancy": 2}
@@ -96,6 +100,26 @@ def get_car_route(origin, destination):
 
         response.raise_for_status()
 
+        return response.json()
+    
+    #method to call the public transport route
+def get_public_transport_updates():
+
+    api_key = os.getenv("NTA_PRIMARY_KEY")
+    if not api_key:
+        raise RuntimeError("Add NTA_PRIMARY_KEY to chesney.env.")
+
+    url = "https://api.nationaltransport.ie/gtfsr/v2/TripUpdates"
+    headers = {"x-api-key": api_key}
+    parameters = {"format": "json"}
+
+    with httpx.Client(timeout=15) as client:
+        response = client.get(url, headers=headers, params=parameters)
+
+        # Stop here if the API rejects the request.
+        response.raise_for_status()
+
+        # Convert the JSON response into a Python dictionary.
         return response.json()
 
 
@@ -148,20 +172,11 @@ def health():
 
 @app.post("/api/journeys/plan")
 def journey(body: dict):
-    # FastAPI checks that the request body is a dictionary.
-    # Start a new error list for every request.
     errors = []
-    
-    weight=body.get("weight")
-    
+
+
+    stop_id = body.get("stopId")
     weight = body.get("weight")
-    
-    #error handling for the weight
-    if walk_requested or cycle_requeted:
-        if type(weight) not in (int, float):
-            errors.append("weight must be a number.")
-        elif not math.isfinite(weight) or weight <= 0:
-            errors.append("weight must be a number greater than zero.")
     
 
     # Check the origin and destination coordinates.
@@ -217,6 +232,13 @@ def journey(body: dict):
         cycle_requeted = "bicycle" in allowed_modes
         # bus_requested =  "bus" in allowed_modes
 
+    # Check weight before using it in the walking or cycling calculator.
+    if walk_requested or cycle_requeted:
+        if type(weight) not in (int, float):
+            errors.append("weight must be a number.")
+        elif not math.isfinite(weight) or weight <= 0:
+            errors.append("weight must be a number greater than zero.")
+
     # Check car details when supplied or when car travel is requested.
     if car_requested or "vehicle" in body:
         supported_vehicles = ["petrol", "diesel", "hybrid", "electric"]
@@ -243,7 +265,7 @@ def journey(body: dict):
         )
         
     # Stop if none of the currently connected modes were requested.
-    if not car_requested and not walk_requested and not cycle_requeted and not bus_requested:
+    if not car_requested and not walk_requested and not cycle_requeted and not bus_requested and stop_id is None:
         return JSONResponse(
             status_code=400,
             content={"message": "Choose car, cycle, bus, walk. Other modes are not connected yet."},
@@ -257,6 +279,79 @@ def journey(body: dict):
         "factorVersion": data["version"],
         "routes": [] #all the routes are going to be added to this
     }
+
+    if stop_id is not None:
+        try:
+            updates = get_public_transport_updates()
+        except httpx.TimeoutException:
+            return JSONResponse(
+                status_code=504,
+                content={"message": "The public transport service took too long. Try again."},
+            )
+        except httpx.HTTPStatusError:
+            return JSONResponse(
+                status_code=502,
+                content={"message": "The public transport service rejected the request. Check the NTA key and quota."},
+            )
+        except httpx.RequestError:
+            return JSONResponse(
+                status_code=502,
+                content={"message": "Could not connect to the public transport service."},
+            )
+        except (ValueError, RuntimeError):
+            return JSONResponse(
+                status_code=502,
+                content={"message": "Check the NTA key configuration and public transport response."},
+            )
+
+        departures = []
+
+        # Each entity contains an update for one trip.
+        for entity in updates.get("entity", []): 
+            trip_update = entity.get("trip_update", {})
+            trip = trip_update.get("trip", {})
+
+            # Keep only updates for the user's chosen stop.
+            for stop in trip_update.get("stop_time_update", []):
+                if stop.get("stop_id") == stop_id:
+                    departure = stop.get("departure", {})
+                    arrival = stop.get("arrival", {})
+                    time = departure.get("time")
+
+                    # Use arrival time when departure time is unavailable.
+                    if time is None:
+                        time = arrival.get("time")
+                        
+                    
+
+                    departures.append({
+                        "stopId": stop_id,
+                        "tripId": trip.get("trip_id"),
+                        "routeId": trip.get("route_id"),
+                        "time": (time),
+                        "delayMinutes": round(departure.get("delay", arrival.get("delay")) / 60),
+                    })
+                    
+        departures = [
+            departure for departure in departures
+            if departure["time"] is not None
+        ]
+
+        # Convert timestamp strings to numbers so they sort correctly.
+        for departure in departures:
+            departure["time"] = int(departure["time"])
+
+        # Put the earliest departure first.
+        departures.sort(key=lambda departure: departure["time"])
+
+        # Show departure times in Irish local time, including summer time.
+        for departure in departures:
+            departure["departureTime"] = datetime.fromtimestamp(
+                departure["time"],
+                tz=ZoneInfo("Europe/Dublin")
+            ).strftime("%H:%M")
+    
+        response["publicTransportDepartures"] = departures
  
 
      
@@ -530,8 +625,6 @@ def journey(body: dict):
             ],
         }
         
-        
-
         # Calculate estimated emissions using the user's vehicle and occupancy.
         vehicle = body["vehicle"]
         route_dictionary["estimatedEmissionsKgCO2e"] = calculatecar(

@@ -10,6 +10,7 @@
     "longitude": -6.2236
   },
   "weight":70,
+  "stopId": "8220DB000340",
   "departureTime": "2026-11-23T08:00:00Z",
   "allowedModes": ["car", "bus", "bicycle", "walk"],
   "maxDurationMinutes": 30,
