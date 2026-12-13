@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 # TODO: learn what httpx does in
-#TODO: add a calorie calculator for the walking too 
+# TODO: add a calorie calculator for the walking too
 
 app = FastAPI()
 
@@ -25,11 +25,56 @@ with open(
 ) as file:
     data = json.load(file)
 
+
+transport_stops = []
+
 # Load stop names once when the server starts.
 stop_names = {}
 with open(data_folder / "stops.txt", encoding="utf-8-sig", newline="") as file:
     for stop in csv.DictReader(file):
-        stop_names[stop["stop_id"]] = stop["stop_name"] #creates a new dictionary
+        stop_names[stop["stop_id"]] = stop["stop_name"]
+        transport_stops.append(
+            {
+                "id": stop["stop_id"],
+                "name": stop["stop_name"],
+                "latitude": float(stop["stop_lat"]),
+                "longitude": float(stop["stop_lon"]),
+            }
+        )
+
+
+# nearby stop is calculated using the havesine formula
+def find_nearby_stops(origin):
+    nearby_stops = []
+
+    origin_latitude = math.radians(origin["latitude"])
+    origin_longitude = math.radians(origin["longitude"])
+
+    for stop in transport_stops:
+        stop_latitude = math.radians(stop["latitude"])
+        stop_longitude = math.radians(stop["longitude"])
+
+        latitude_difference = stop_latitude - origin_latitude
+        longitude_difference = stop_longitude - origin_longitude
+
+        a = (
+            math.sin(latitude_difference / 2) ** 2
+            + math.cos(origin_latitude)
+            * math.cos(stop_latitude)
+            * math.sin(longitude_difference / 2) ** 2
+        )
+        a = min(1, max(0, a))
+        distance_km = 6371 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+        if distance_km <= 1:
+            nearby_stop = stop.copy()
+            nearby_stop["distanceKm"] = distance_km
+            nearby_stops.append(nearby_stop)
+
+    # Return up to three stops, closest first.
+    nearby_stops.sort(key=lambda stop: stop["distanceKm"])
+    return nearby_stops[:3]
+
 
 # Load route numbers and names, using each route ID as the dictionary key.
 transport_routes = {}
@@ -54,7 +99,7 @@ if not geoapify_api_key:
 
 # Calculate car emissions per person using the selected vehicle type.
 def calculatecar(route, vehicle):
-    factor = data["vehicles"][vehicle["type"]][ "value"]
+    factor = data["vehicles"][vehicle["type"]]["value"]
     return (route["distanceKm"] * factor) / vehicle["occupancy"]
 
 
@@ -69,9 +114,6 @@ def calculatebus(route):
             total += emissions
 
     return total
-
-
-
 
 
 #  #test cases for both car and bus mi amor
@@ -117,8 +159,10 @@ def get_car_route(origin, destination):
         response.raise_for_status()
 
         return response.json()
-    
-    #method to call the public transport route
+
+    # method to call the public transport route
+
+
 def get_public_transport_updates():
 
     api_key = os.getenv("NTA_PRIMARY_KEY")
@@ -156,7 +200,8 @@ def get_walk_route(origin, destination):
         response.raise_for_status()
 
         return response.json()
-    
+
+
 def get_bicycle_route(origin, destination):
     start = f'{origin["latitude"]},{origin["longitude"]}'
     end = f'{destination["latitude"]},{destination["longitude"]}'
@@ -174,26 +219,27 @@ def get_bicycle_route(origin, destination):
         response.raise_for_status()
 
         return response.json()
-    
-def calorie_calculator(weight,duration):
-    return (3.8*3.5*weight*duration)/200
 
-def cycle_calculator(weight,duration):
-    return (4.3*3.5*weight*duration)/200
+
+def calorie_calculator(weight, duration):
+    return (3.8 * 3.5 * weight * duration) / 200
+
+
+def cycle_calculator(weight, duration):
+    return (4.3 * 3.5 * weight * duration) / 200
+
+
 @app.get("/api/health/status")
 def health():
     return {"success": True, "status": "ok"}
-
 
 
 @app.post("/api/journeys/plan")
 def journey(body: dict):
     errors = []
 
-
     stop_id = body.get("stopId")
     weight = body.get("weight")
-    
 
     # Check the origin and destination coordinates.
     for field in ["origin", "destination"]:
@@ -238,9 +284,8 @@ def journey(body: dict):
     walk_requested = False
     cycle_requeted = False
     bus_requested = False
-    
-    #TODO: add to the bus routes
-    
+
+    # TODO: add to the bus routes
 
     if isinstance(allowed_modes, list):
         car_requested = "car" in allowed_modes
@@ -279,21 +324,27 @@ def journey(body: dict):
         return JSONResponse(
             status_code=400, content={"success": False, "errors": errors}
         )
-        
+
     # Stop if none of the currently connected modes were requested.
-    if not car_requested and not walk_requested and not cycle_requeted and not bus_requested and stop_id is None:
+    if (
+        not car_requested
+        and not walk_requested
+        and not cycle_requeted
+        and not bus_requested
+        and stop_id is None
+    ):
         return JSONResponse(
             status_code=400,
-            content={"message": "Choose car, cycle, bus, walk. Other modes are not connected yet."},
+            content={
+                "message": "Choose car, cycle, bus, walk. Other modes are not connected yet."
+            },
         )
-        
-    
 
     response = {
         "dataSource": "geoapify",
         "factorSource": data["source"],
         "factorVersion": data["version"],
-        "routes": [] #all the routes are going to be added to this
+        "routes": [],  # all the routes are going to be added to this
     }
 
     if stop_id is not None:
@@ -302,28 +353,36 @@ def journey(body: dict):
         except httpx.TimeoutException:
             return JSONResponse(
                 status_code=504,
-                content={"message": "The public transport service took too long. Try again."},
+                content={
+                    "message": "The public transport service took too long. Try again."
+                },
             )
         except httpx.HTTPStatusError:
             return JSONResponse(
                 status_code=502,
-                content={"message": "The public transport service rejected the request. Check the NTA key and quota."},
+                content={
+                    "message": "The public transport service rejected the request. Check the NTA key and quota."
+                },
             )
         except httpx.RequestError:
             return JSONResponse(
                 status_code=502,
-                content={"message": "Could not connect to the public transport service."},
+                content={
+                    "message": "Could not connect to the public transport service."
+                },
             )
         except (ValueError, RuntimeError):
             return JSONResponse(
                 status_code=502,
-                content={"message": "Check the NTA key configuration and public transport response."},
+                content={
+                    "message": "Check the NTA key configuration and public transport response."
+                },
             )
 
         departures = []
 
         # Each entity contains an update for one trip.
-        for entity in updates.get("entity", []): 
+        for entity in updates.get("entity", []):
             trip_update = entity.get("trip_update", {})
             trip = trip_update.get("trip", {})
 
@@ -341,8 +400,6 @@ def journey(body: dict):
                     # Use arrival time when departure time is unavailable.
                     if time is None:
                         time = arrival.get("time")
-                        
-                    
 
                     # Some updates provide a time without a delay value.
                     delay_seconds = departure.get("delay")
@@ -353,20 +410,21 @@ def journey(body: dict):
                     if delay_seconds is not None:
                         delay_minutes = round(delay_seconds / 60)
 
-                    departures.append({
-                        "stopId": stop_id,
-                        "stopName": stop_names.get(stop_id),
-                        "tripId": trip.get("trip_id"),
-                        "routeId": route_id,
-                        "routeNumber": route_details.get("routeNumber"),
-                        "routeName": route_details.get("routeName"),
-                        "time": (time),
-                        "delayMinutes": delay_minutes,
-                    })
-                    
+                    departures.append(
+                        {
+                            "stopId": stop_id,
+                            "stopName": stop_names.get(stop_id),
+                            "tripId": trip.get("trip_id"),
+                            "routeId": route_id,
+                            "routeNumber": route_details.get("routeNumber"),
+                            "routeName": route_details.get("routeName"),
+                            "time": (time),
+                            "delayMinutes": delay_minutes,
+                        }
+                    )
+
         departures = [
-            departure for departure in departures
-            if departure["time"] is not None
+            departure for departure in departures if departure["time"] is not None
         ]
 
         # Convert timestamp strings to numbers so they sort correctly.
@@ -379,14 +437,11 @@ def journey(body: dict):
         # Show departure times in Irish local time, including summer time.
         for departure in departures:
             departure["departureTime"] = datetime.fromtimestamp(
-                departure["time"],
-                tz=ZoneInfo("Europe/Dublin")
+                departure["time"], tz=ZoneInfo("Europe/Dublin")
             ).strftime("%H:%M")
-    
-        response["publicTransportDepartures"] = departures
- 
 
-     
+        response["publicTransportDepartures"] = departures
+
     if walk_requested:
         try:
             route_data_walk = get_walk_route(body["origin"], body["destination"])
@@ -451,18 +506,14 @@ def journey(body: dict):
                         "message": "The routing response contains an invalid distance or time."
                     },
                 )
-                
+
         # this code snippet adds the calorie calcualtion for the user when he choses the wal or mah
-   
 
         distance_km = round(distance_metres / 1000)
         duration_minutes = round((duration_seconds / 60))
-        
-        potential_calories=round(calorie_calculator(weight,duration_minutes))
 
-        
-        
-        
+        potential_calories = round(calorie_calculator(weight, duration_minutes))
+
         route_dictionary = {
             "id": "geoapify-walk",
             "name": "Walking Route",
@@ -479,97 +530,95 @@ def journey(body: dict):
                 }
             ],
         }
-        route_dictionary["estimatedEmissionsKgCO2e"]=0
+        route_dictionary["estimatedEmissionsKgCO2e"] = 0
         response["routes"].append(route_dictionary)
 
     if cycle_requeted:
-            try:
-                route_data_cycle =get_bicycle_route(body["origin"], body["destination"])
-            except httpx.TimeoutException:
-                return JSONResponse(
-                    status_code=504,
-                    content={"message": "The routing service took too long. Try again."},
-                )
-            except httpx.HTTPStatusError:
-                # Keep the provider's request URL private because it contains the key.
+        try:
+            route_data_cycle = get_bicycle_route(body["origin"], body["destination"])
+        except httpx.TimeoutException:
+            return JSONResponse(
+                status_code=504,
+                content={"message": "The routing service took too long. Try again."},
+            )
+        except httpx.HTTPStatusError:
+            # Keep the provider's request URL private because it contains the key.
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "message": "The routing service rejected the request. Check the API key and quota."
+                },
+            )
+        except httpx.RequestError:
+            return JSONResponse(
+                status_code=502,
+                content={"message": "Could not connect to the routing service."},
+            )
+        except ValueError:
+            return JSONResponse(
+                status_code=502,
+                content={"message": "The routing service returned invalid JSON."},
+            )
+
+        # error handling of the returned data
+        if not isinstance(route_data_cycle, dict) or not isinstance(
+            route_data_cycle.get("features"), list
+        ):
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "message": "The routing service returned an unexpected response."
+                },
+            )
+
+        if len(route_data_cycle["features"]) == 0:
+            return JSONResponse(
+                status_code=404, content={"message": "No cyclcing route was found ."}
+            )
+
+        try:
+            first_route = route_data_cycle["features"][0]
+            properties = first_route["properties"]
+            distance_metres = properties["distance"]
+            duration_seconds = properties["time"]
+            geometry = first_route["geometry"]
+        except (KeyError, TypeError):
+            return JSONResponse(
+                status_code=502,
+                content={"message": "The routing response is missing route details."},
+            )
+
+        # The number must be zero or greater in order for it to work.
+        for value in [distance_metres, duration_seconds]:
+            if type(value) not in (int, float) or not (0 <= value < math.inf):
                 return JSONResponse(
                     status_code=502,
                     content={
-                        "message": "The routing service rejected the request. Check the API key and quota."
+                        "message": "The routing response contains an invalid distance or time."
                     },
                 )
-            except httpx.RequestError:
-                return JSONResponse(
-                    status_code=502,
-                    content={"message": "Could not connect to the routing service."},
-                )
-            except ValueError:
-                return JSONResponse(
-                    status_code=502,
-                    content={"message": "The routing service returned invalid JSON."},
-                )
-    
-            # error handling of the returned data
-            if not isinstance(route_data_cycle, dict) or not isinstance(
-                route_data_cycle.get("features"), list
-            ):
-                return JSONResponse(
-                    status_code=502,
-                    content={
-                        "message": "The routing service returned an unexpected response."
-                    },
-                )
-    
-            if len(route_data_cycle["features"]) == 0:
-                return JSONResponse(
-                    status_code=404, content={"message": "No cyclcing route was found ."}
-                )
-    
-            try:
-                first_route = route_data_cycle["features"][0]
-                properties = first_route["properties"]
-                distance_metres = properties["distance"]
-                duration_seconds = properties["time"]
-                geometry = first_route["geometry"]
-            except (KeyError, TypeError):
-                return JSONResponse(
-                    status_code=502,
-                    content={"message": "The routing response is missing route details."},
-                )
-    
-            # The number must be zero or greater in order for it to work.
-            for value in [distance_metres, duration_seconds]:
-                if type(value) not in (int, float) or not (0 <= value < math.inf):
-                    return JSONResponse(
-                        status_code=502,
-                        content={
-                            "message": "The routing response contains an invalid distance or time."
-                        },
-                    )
-            distance_km = round((distance_metres / 1000))
-            duration_minutes = round((duration_seconds / 60))
-            
-            potential_calories=round(cycle_calculator(weight,duration_minutes))
-            route_dictionary = {
-                "id": "geoapify-bicycle",
-                "name": "bicycle",
-                "mode": "bicycle",
-                "calories": potential_calories,
-                "distanceKm": distance_km,
-                "durationMinutes": duration_minutes,
-                # "geometry": geometry,
-                "legs": [
-                    {
-                        "mode": "bicycle",
-                        "distanceKm": distance_km,
-                        "durationMinutes": duration_minutes,
-                    }
-                ],
-            }
-            route_dictionary["estimatedEmissionsKgCO2e"]=0
-            response["routes"].append(route_dictionary)
-    
-    
+        distance_km = round((distance_metres / 1000))
+        duration_minutes = round((duration_seconds / 60))
+
+        potential_calories = round(cycle_calculator(weight, duration_minutes))
+        route_dictionary = {
+            "id": "geoapify-bicycle",
+            "name": "bicycle",
+            "mode": "bicycle",
+            "calories": potential_calories,
+            "distanceKm": distance_km,
+            "durationMinutes": duration_minutes,
+            # "geometry": geometry,
+            "legs": [
+                {
+                    "mode": "bicycle",
+                    "distanceKm": distance_km,
+                    "durationMinutes": duration_minutes,
+                }
+            ],
+        }
+        route_dictionary["estimatedEmissionsKgCO2e"] = 0
+        response["routes"].append(route_dictionary)
 
     if car_requested:
         try:
@@ -638,7 +687,6 @@ def journey(body: dict):
 
         distance_km = round(distance_metres / 1000)
         duration_minutes = round((duration_seconds / 60))
-        
 
         # TODO: look for an api that searches for car models type and the feul they use too
         route_dictionary = {
@@ -656,7 +704,7 @@ def journey(body: dict):
                 }
             ],
         }
-        
+
         # Calculate estimated emissions using the user's vehicle and occupancy.
         vehicle = body["vehicle"]
         route_dictionary["estimatedEmissionsKgCO2e"] = calculatecar(
@@ -715,16 +763,15 @@ def journey(body: dict):
 
     # TODO: ai has to do this and explain why
     response["meetsTimeLimit"] = False
-    
-    
-    #emmsions saved my car code
+
+    # emmsions saved my car code
     # for route in response["routes"]:
     #     car_bike_comparison=route[2]["estimatedEmissionsKgCO2e"]-route[1]["estimatedEmissionsKgCO2e"]
     #     car_walk_comparison=route[2]["estimatedEmissionsKgCO2e"]-route[0]["estimatedEmissionsKgCO2e"]
-        
+
     # response["emissionsSavedKgCO2ebywalking"]=car_bike_comparison
     # response["emissionsSavedKgCO2ebycycling"]=car_walk_comparison
-    
+
     # this finds the car route
     car_route = None
     for route in response["routes"]:
@@ -732,13 +779,12 @@ def journey(body: dict):
             car_route = route
             break
 
-
     response["estimatedemissionsSavedKgCO2ebycycling"] = None
     response["estimatedemissionsSavedKgCO2ebywalking"] = None
     response["additionalcycle-car"] = None
     response["additionaltraveltimewalk-car"] = None
-    
-    #this is the comparison code
+
+    # this is the comparison code
     for route in response["routes"]:
         route["emissionsSavedKgCO2e"] = None
         route["additionalMinutes"] = None
@@ -753,16 +799,20 @@ def journey(body: dict):
             )
 
             if route["mode"] == "bicycle":
-                response["estimatedemissionsSavedKgCO2ebycycling"] =route["emissionsSavedKgCO2e"]
+                response["estimatedemissionsSavedKgCO2ebycycling"] = route[
+                    "emissionsSavedKgCO2e"
+                ]
                 response["additionalcycle-car"] = route["additionalMinutes"]
 
             if route["mode"] == "walk":
-                response["estimatedemissionsSavedKgCO2ebywalking"] = round(route["emissionsSavedKgCO2e"])
-                response["additionaltraveltimewalk-car"] = round(route["additionalMinutes"])
-    
-    #if there is no recommended route= pick the fastest route
-    
-    
+                response["estimatedemissionsSavedKgCO2ebywalking"] = round(
+                    route["emissionsSavedKgCO2e"]
+                )
+                response["additionaltraveltimewalk-car"] = round(
+                    route["additionalMinutes"]
+                )
+
+    # if there is no recommended route= pick the fastest route
 
     if fastest_route is None:
         response["recommendationReason"] = "cant find any thing for this specific route"
@@ -789,5 +839,5 @@ def journey(body: dict):
         response["lowestEmissionRouteId"] = lowest_emission_route["id"]
     if recommended_route is not None:
         response["recommendedRouteId"] = recommended_route["id"]
-        
+
     return response
