@@ -1,2 +1,9 @@
 FastApi/chesney.env
-FastApi
+
+# Python creates these cache files automatically.
+__pycache__/
+*.pyc
+
+# Large downloaded timetable files stay on this computer.
+FastApi/data/shapes.txt
+FastApi/data/stop_times.txt

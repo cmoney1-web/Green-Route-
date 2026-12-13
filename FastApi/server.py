@@ -1,5 +1,6 @@
 ﻿import math
 import json
+import csv
 import os
 import httpx
 from pathlib import Path
@@ -23,6 +24,21 @@ with open(
     "r",
 ) as file:
     data = json.load(file)
+
+# Load stop names once when the server starts.
+stop_names = {}
+with open(data_folder / "stops.txt", encoding="utf-8-sig", newline="") as file:
+    for stop in csv.DictReader(file):
+        stop_names[stop["stop_id"]] = stop["stop_name"] #creates a new dictionary
+
+# Load route numbers and names, using each route ID as the dictionary key.
+transport_routes = {}
+with open(data_folder / "routes.txt", encoding="utf-8-sig", newline="") as file:
+    for route in csv.DictReader(file):
+        transport_routes[route["route_id"]] = {
+            "routeNumber": route["route_short_name"],
+            "routeName": route["route_long_name"],
+        }
 
 
 # Load the environment file beside main.py.
@@ -311,6 +327,10 @@ def journey(body: dict):
             trip_update = entity.get("trip_update", {})
             trip = trip_update.get("trip", {})
 
+            # Find readable route details from the timetable data.
+            route_id = trip.get("route_id")
+            route_details = transport_routes.get(route_id, {})
+
             # Keep only updates for the user's chosen stop.
             for stop in trip_update.get("stop_time_update", []):
                 if stop.get("stop_id") == stop_id:
@@ -324,12 +344,24 @@ def journey(body: dict):
                         
                     
 
+                    # Some updates provide a time without a delay value.
+                    delay_seconds = departure.get("delay")
+                    if delay_seconds is None:
+                        delay_seconds = arrival.get("delay")
+
+                    delay_minutes = None
+                    if delay_seconds is not None:
+                        delay_minutes = round(delay_seconds / 60)
+
                     departures.append({
                         "stopId": stop_id,
+                        "stopName": stop_names.get(stop_id),
                         "tripId": trip.get("trip_id"),
-                        "routeId": trip.get("route_id"),
+                        "routeId": route_id,
+                        "routeNumber": route_details.get("routeNumber"),
+                        "routeName": route_details.get("routeName"),
                         "time": (time),
-                        "delayMinutes": round(departure.get("delay", arrival.get("delay")) / 60),
+                        "delayMinutes": delay_minutes,
                     })
                     
         departures = [
@@ -423,8 +455,8 @@ def journey(body: dict):
         # this code snippet adds the calorie calcualtion for the user when he choses the wal or mah
    
 
-        distance_km = distance_metres / 1000
-        duration_minutes = (duration_seconds / 60)
+        distance_km = round(distance_metres / 1000)
+        duration_minutes = round((duration_seconds / 60))
         
         potential_calories=round(calorie_calculator(weight,duration_minutes))
 
@@ -514,8 +546,8 @@ def journey(body: dict):
                             "message": "The routing response contains an invalid distance or time."
                         },
                     )
-            distance_km = (distance_metres / 1000)
-            duration_minutes = (duration_seconds / 60)
+            distance_km = round((distance_metres / 1000))
+            duration_minutes = round((duration_seconds / 60))
             
             potential_calories=round(cycle_calculator(weight,duration_minutes))
             route_dictionary = {
@@ -604,8 +636,8 @@ def journey(body: dict):
                     },
                 )
 
-        distance_km = (distance_metres / 1000)
-        duration_minutes = (duration_seconds / 60)
+        distance_km = round(distance_metres / 1000)
+        duration_minutes = round((duration_seconds / 60))
         
 
         # TODO: look for an api that searches for car models type and the feul they use too
@@ -721,11 +753,11 @@ def journey(body: dict):
             )
 
             if route["mode"] == "bicycle":
-                response["estimatedemissionsSavedKgCO2ebycycling"] = route["emissionsSavedKgCO2e"]
-                response["additionalcycle-car"] = round(route["additionalMinutes"])
+                response["estimatedemissionsSavedKgCO2ebycycling"] =route["emissionsSavedKgCO2e"]
+                response["additionalcycle-car"] = route["additionalMinutes"]
 
             if route["mode"] == "walk":
-                response["estimatedemissionsSavedKgCO2ebywalking"] = route["emissionsSavedKgCO2e"]
+                response["estimatedemissionsSavedKgCO2ebywalking"] = round(route["emissionsSavedKgCO2e"])
                 response["additionaltraveltimewalk-car"] = round(route["additionalMinutes"])
     
     #if there is no recommended route= pick the fastest route

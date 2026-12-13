@@ -1,30 +1,72 @@
 {
-    "dataSource": "geoapify",
-    "routes": [
+  "dataSource": "geoapify",
+  "factorSource": "Illustrative development values",
+  "factorVersion": "demo-1",
+  "routes": [
+    {
+      "id": "geoapify-walk",
+      "name": "Walking Route",
+      "mode": "walk",
+      "distanceKm": 5.617,
+      "durationMinutes": 84.3113,
+      "legs": [
         {
-            "id": "geoapify-car",
-            "name": "Driving Route",
-            "mode": "car",
-            "distanceKm": 7.244,
-            "durationMinutes": 13.2517,
-            "legs": [
-                {
-                    "mode": "car",
-                    "distanceKm": 7.244,
-                    "durationMinutes": 13.2517
-                }
-            ],
-            "estimatedEmissionsKgCO2e": 1.4488,
-            "vehicleType": "petrol",
-            "emissionFactor": {
-                "value": 0.2,
-                "unit": "kg CO2e per vehicle-km"
-            }
+          "mode": "walk",
+          "distanceKm": 5.617,
+          "durationMinutes": 84.3113
         }
-    ],
-    "meetsTimeLimit": true,
-    "recommendationReason": "Lowest estimated emissions within your time limit, choosing the faster route when emissions match.",
-    "fastestRouteId": "geoapify-car",
-    "lowestEmissionRouteId": "geoapify-car",
-    "recommendedRouteId": "geoapify-car"
+      ],
+      "estimatedEmissionsKgCO2e": 0,
+      "emissionsSavedKgCO2e": 1.4488,
+      "additionalMinutes": 71.0596
+    },
+    {
+      "id": "geoapify-bicycle",
+      "name": "bicycle",
+      "mode": "bicycle",
+      "distanceKm": 7.416,
+      "durationMinutes": 25.95671666666667,
+      "legs": [
+        {
+          "mode": "bicycle",
+          "distanceKm": 7.416,
+          "durationMinutes": 25.95671666666667
+        }
+      ],
+      "estimatedEmissionsKgCO2e": 0,
+      "emissionsSavedKgCO2e": 1.4488,
+      "additionalMinutes": 12.705016666666669
+    },
+    {
+      "id": "geoapify-car",
+      "name": "Driving Route",
+      "mode": "car",
+      "distanceKm": 7.244,
+      "durationMinutes": 13.2517,
+      "legs": [
+        {
+          "mode": "car",
+          "distanceKm": 7.244,
+          "durationMinutes": 13.2517
+        }
+      ],
+      "estimatedEmissionsKgCO2e": 1.4488,
+      "vehicleType": "petrol",
+      "emissionFactor": {
+        "value": 0.2,
+        "unit": "kg CO2e per vehicle-km"
+      },
+      "emissionsSavedKgCO2e": 0,
+      "additionalMinutes": 0
+    }
+  ],
+  "meetsTimeLimit": true,
+  "estimatedemissionsSavedKgCO2ebycycling": 1.4488,
+  "estimatedemissionsSavedKgCO2ebywalking": 1.4488,
+  "additionalcycle-car": 13,
+  "additionaltraveltimewalk-car": 71,
+  "recommendationReason": "Lowest estimated emissions within your time limit, choosing the faster route when emissions match.",
+  "fastestRouteId": "geoapify-car",
+  "lowestEmissionRouteId": "geoapify-bicycle",
+  "recommendedRouteId": "geoapify-bicycle"
 }
