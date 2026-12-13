@@ -237,6 +237,7 @@ def health():
 @app.post("/api/journeys/plan")
 def journey(body: dict):
     errors = []
+    origin=body.get("origin")
 
     stop_id = body.get("stopId")
     weight = body.get("weight")
@@ -340,14 +341,33 @@ def journey(body: dict):
             },
         )
 
+    # Find up to three stops within 1 km of the validated starting location.
+    nearby_stops = find_nearby_stops(body["origin"])
+
     response = {
         "dataSource": "geoapify",
         "factorSource": data["source"],
         "factorVersion": data["version"],
-        "routes": [],  # all the routes are going to be added to this
+        "routes": [],  
+        "nearbyStops": nearby_stops
     }
 
-    if stop_id is not None:
+    # An empty list means no stops were found within the search distance.
+    if len(nearby_stops) == 0:
+        response["nearbyStopsMessage"] = "No public transport stops were found within 1 km of your starting location."
+
+    # Give each nearby stop its own list of live departures.
+    departures_by_stop = {}
+    for nearby_stop in nearby_stops:
+        nearby_stop["departures"] = []
+        departures_by_stop[nearby_stop["id"]] = nearby_stop["departures"]
+
+    # Also keep supporting a stop ID supplied manually in the request.
+    if stop_id is not None and stop_id not in departures_by_stop:
+        departures_by_stop[stop_id] = []
+
+    # Fetch the feed once, then use it for all the selected stops.
+    if departures_by_stop:
         try:
             updates = get_public_transport_updates()
         except httpx.TimeoutException:
@@ -379,8 +399,6 @@ def journey(body: dict):
                 },
             )
 
-        departures = []
-
         # Each entity contains an update for one trip.
         for entity in updates.get("entity", []):
             trip_update = entity.get("trip_update", {})
@@ -390,9 +408,10 @@ def journey(body: dict):
             route_id = trip.get("route_id")
             route_details = transport_routes.get(route_id, {})
 
-            # Keep only updates for the user's chosen stop.
+            # Keep updates for nearby stops and any manually selected stop.
             for stop in trip_update.get("stop_time_update", []):
-                if stop.get("stop_id") == stop_id:
+                matching_stop_id = stop.get("stop_id")
+                if matching_stop_id in departures_by_stop:
                     departure = stop.get("departure", {})
                     arrival = stop.get("arrival", {})
                     time = departure.get("time")
@@ -400,6 +419,10 @@ def journey(body: dict):
                     # Use arrival time when departure time is unavailable.
                     if time is None:
                         time = arrival.get("time")
+
+                    # Skip updates with no arrival or departure time.
+                    if time is None:
+                        continue
 
                     # Some updates provide a time without a delay value.
                     delay_seconds = departure.get("delay")
@@ -410,37 +433,31 @@ def journey(body: dict):
                     if delay_seconds is not None:
                         delay_minutes = round(delay_seconds / 60)
 
-                    departures.append(
+                    departures_by_stop[matching_stop_id].append(
                         {
-                            "stopId": stop_id,
-                            "stopName": stop_names.get(stop_id),
+                            "stopId": matching_stop_id,
+                            "stopName": stop_names.get(matching_stop_id),
                             "tripId": trip.get("trip_id"),
                             "routeId": route_id,
                             "routeNumber": route_details.get("routeNumber"),
                             "routeName": route_details.get("routeName"),
-                            "time": (time),
+                            "time": int(time),
                             "delayMinutes": delay_minutes,
+                            
                         }
                     )
 
-        departures = [
-            departure for departure in departures if departure["time"] is not None
-        ]
+        # Sort each stop's departures and add readable Irish times.
+        for departures in departures_by_stop.values():
+            departures.sort(key=lambda departure: departure["time"])
+            for departure in departures:
+                departure["departureTime"] = datetime.fromtimestamp(
+                    departure["time"], tz=ZoneInfo("Europe/Dublin")
+                ).strftime("%H:%M")
 
-        # Convert timestamp strings to numbers so they sort correctly.
-        for departure in departures:
-            departure["time"] = int(departure["time"])
-
-        # Put the earliest departure first.
-        departures.sort(key=lambda departure: departure["time"])
-
-        # Show departure times in Irish local time, including summer time.
-        for departure in departures:
-            departure["departureTime"] = datetime.fromtimestamp(
-                departure["time"], tz=ZoneInfo("Europe/Dublin")
-            ).strftime("%H:%M")
-
-        response["publicTransportDepartures"] = departures
+        # Preserve the separate results for a manually supplied stop ID.
+        if stop_id is not None:
+            response["publicTransportDepartures"] = departures_by_stop[stop_id]
 
     if walk_requested:
         try:
